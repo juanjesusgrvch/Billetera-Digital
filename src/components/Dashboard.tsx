@@ -10,7 +10,6 @@ import {
   YAxis,
   Tooltip,
   Legend,
-  TooltipProps,
 } from "recharts";
 import { Transaction, Account } from "../types";
 import { TrendingUp, TrendingDown, AlertCircle, ChevronLeft, ChevronRight } from "lucide-react";
@@ -61,15 +60,13 @@ const isSystemMovement = (t: Transaction) => {
 };
 
 // ✅ Tooltip custom para flujo por cuenta (saldo real en azul)
-function FlowTooltip({
-  active,
-  payload,
-  label,
-}: TooltipProps<number, string> & { label?: string }) {
+// NOTA: Usamos 'any' en las props para evitar conflictos de tipado con Recharts
+function FlowTooltip({ active, payload, label }: any) {
   if (!active || !payload || payload.length === 0) return null;
 
-  const ingresos = Number(payload.find((p) => p.dataKey === "ingresos")?.value || 0);
-  const egresos = Number(payload.find((p) => p.dataKey === "egresos")?.value || 0);
+  // Ahora TypeScript no se quejará al buscar .dataKey o .value
+  const ingresos = Number(payload.find((p: any) => p.dataKey === "ingresos")?.value || 0);
+  const egresos = Number(payload.find((p: any) => p.dataKey === "egresos")?.value || 0);
   const saldoReal = ingresos - egresos;
 
   return (
