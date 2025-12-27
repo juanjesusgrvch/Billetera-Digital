@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+
+    <!-- ✅ Permitimos zoom (no lo bloquees) -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+
+    <title>Billetera Digital</title>
+
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12V7H5a2 2 0 0 1 0-4h14v4'/%3E%3Cpath d='M3 5v14a2 2 0 0 0 2 2h16v-5'/%3E%3Cpath d='M18 12a2 2 0 0 0 0 4h4v-4Z'/%3E%3C/svg%3E"
+    />
+
+    <!-- Si estás usando Tailwind por CDN, ok (ideal: instalarlo en el build, pero no lo toco ahora) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+      .no-scrollbar::-webkit-scrollbar { display: none; }
+      .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+  </head>
+
+  <!-- ✅ No bloquees overflow (si no, se corta todo) -->
+  <body class="bg-gray-100 text-gray-900 font-sans antialiased">
+    <div id="root"></div>
+
+    <!-- ✅ UN SOLO entrypoint -->
+    <script type="module" src="/src/index.tsx"></script>
+  </body>
+</html>

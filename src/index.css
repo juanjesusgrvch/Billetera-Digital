@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* --- ESTILOS GLOBALES --- */
+
+body {
+  /* Evita el efecto de "rebote" elástico en iOS al hacer scroll al tope */
+  overscroll-behavior-y: none;
+  background-color: #f9fafb; /* gray-50 fallback */
+}
+
+/* --- UTILIDADES PERSONALIZADAS --- */
+
+/* Ocultar las flechas arriba/abajo en los inputs de números */
+input[type=number]::-webkit-inner-spin-button, 
+input[type=number]::-webkit-outer-spin-button { 
+  -webkit-appearance: none; 
+  margin: 0; 
+}
+input[type=number] {
+  -moz-appearance: textfield;
+}
+
+/* Soporte para el área segura del iPhone (Notch / Isla dinámica) */
+/* Esto empuja la barra de navegación hacia arriba lo necesario */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 20px);
+}
+
+/* --- ANIMACIONES --- */
+
+@keyframes fadeIn {
+  from { 
+    opacity: 0; 
+    transform: translateY(5px); 
+  }
+  to { 
+    opacity: 1; 
+    transform: translateY(0); 
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.2s ease-out forwards;
+}

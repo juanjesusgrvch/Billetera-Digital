@@ -1,0 +1,5 @@
+{
+  "name": "Mi Billetera Inteligente",
+  "description": "A mobile-first personal finance tracker with dashboard analytics, expense logging, and account management.",
+  "requestFramePermissions": []
+}
