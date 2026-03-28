@@ -7,10 +7,11 @@ import {
   subscribeToAccounts,
   saveAccount,
   updateAccount,
-  ensureDefaultAccounts,
+  // ensureDefaultAccounts, // ❌ ELIMINADO: Ya no creamos cuentas por defecto
   deleteTransaction,
   updateTransaction,
   deleteAccount,
+  resetUserData,
 } from "./services/storage";
 import { Transaction, Account } from "./types";
 import { Login } from "./components/Login";
@@ -19,7 +20,17 @@ import { Navigation } from "./components/Navigation";
 import { TransactionForm } from "./components/TransactionForm";
 import { AccountsView } from "./components/AccountsView";
 import { TransactionList } from "./components/TransactionList";
-import { LogOut, User as UserIcon, X, Pencil } from "lucide-react";
+import { Onboarding } from "./components/Onboarding"; // ✅ NUEVO: Importamos el asistente
+import { VoiceButton } from "./components/VoiceButton";
+import { GeminiTransaction } from "./services/gemini";
+import {
+  LogOut,
+  User as UserIcon,
+  X,
+  Pencil,
+  Trash2,
+  AlertCircle,
+} from "lucide-react";
 
 /** ✅ Overlay: círculo con “líquido” llenándose (CSS puro) */
 function LiquidLoaderOverlay({
@@ -35,14 +46,17 @@ function LiquidLoaderOverlay({
     variant === "income"
       ? "rgba(16,185,129,0.95)"
       : variant === "expense"
-      ? "rgba(239,68,68,0.95)"
-      : "rgba(59,130,246,0.95)";
+        ? "rgba(239,68,68,0.95)"
+        : "rgba(59,130,246,0.95)";
 
   return (
     <div className="fixed inset-0 z-[99999] flex items-center justify-center pointer-events-none">
       <div className="rounded-full p-5">
         <div className="liquid-ring">
-          <div className="liquid-wrap" style={{ ["--liquid" as any]: liquidColor }}>
+          <div
+            className="liquid-wrap"
+            style={{ ["--liquid" as any]: liquidColor }}
+          >
             <div className="liquid" />
             <div className="shine" />
           </div>
@@ -118,27 +132,34 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [view, setView] = useState<"dashboard" | "add" | "history" | "accounts">("dashboard");
-  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [view, setView] = useState<
+    "dashboard" | "add" | "history" | "accounts"
+  >("dashboard");
+  const [editingTransaction, setEditingTransaction] =
+    useState<Transaction | null>(null);
 
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+
+  // ✅ Estados de carga para coordinar el Onboarding
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(true);
 
   // ✅ Cambiar nombre
   const [showEditName, setShowEditName] = useState(false);
   const [newName, setNewName] = useState("");
 
-  // ✅ auth redirect pending (para iOS redirect flow)
+  // ✅ auth redirect pending
   const [authRedirectPending, setAuthRedirectPending] = useState(false);
 
   // ✅ animación “líquido”
   const [showSaveAnimation, setShowSaveAnimation] = useState(false);
-  const [saveAnimVariant, setSaveAnimVariant] =
-    useState<"income" | "expense" | "transfer">("income");
+  const [saveAnimVariant, setSaveAnimVariant] = useState<
+    "income" | "expense" | "transfer"
+  >("income");
   const saveAnimTimeoutRef = useRef<number | null>(null);
 
-  const ensuredDefaultsRef = useRef<string | null>(null);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
 
   const resetUIToDashboard = () => {
@@ -146,12 +167,14 @@ export default function App() {
     setEditingTransaction(null);
     setShowUserMenu(false);
     setShowLogoutConfirm(false);
+    setShowResetConfirm(false);
     setShowEditName(false);
     setNewName("");
   };
 
   const triggerSaveAnimation = (variant: "income" | "expense" | "transfer") => {
-    if (saveAnimTimeoutRef.current) window.clearTimeout(saveAnimTimeoutRef.current);
+    if (saveAnimTimeoutRef.current)
+      window.clearTimeout(saveAnimTimeoutRef.current);
 
     setShowSaveAnimation(false);
     setSaveAnimVariant(variant);
@@ -168,11 +191,12 @@ export default function App() {
 
   useEffect(() => {
     return () => {
-      if (saveAnimTimeoutRef.current) window.clearTimeout(saveAnimTimeoutRef.current);
+      if (saveAnimTimeoutRef.current)
+        window.clearTimeout(saveAnimTimeoutRef.current);
     };
   }, []);
 
-  // ✅ detectar si venimos de un redirect (flag puesto en Login)
+  // ✅ detectar si venimos de un redirect
   useEffect(() => {
     const pending = sessionStorage.getItem("auth_redirect_pending") === "1";
     setAuthRedirectPending(pending);
@@ -198,9 +222,8 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser(u);
-      setLoading(false);
+      setAuthLoading(false); // Auth listo
 
-      // ✅ si ya volvió del redirect, bajamos el flag
       if (sessionStorage.getItem("auth_redirect_pending") === "1") {
         sessionStorage.removeItem("auth_redirect_pending");
         setAuthRedirectPending(false);
@@ -208,37 +231,28 @@ export default function App() {
 
       resetUIToDashboard();
 
-      ensuredDefaultsRef.current = null;
-      if (u) {
-        ensureDefaultAccounts(u.uid).catch((e) =>
-          console.warn("ensureDefaultAccounts falló:", e)
-        );
-        ensuredDefaultsRef.current = u.uid;
-      }
+      // ❌ ELIMINADO: ensureDefaultAccounts
     });
 
     return () => unsubscribe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!user) {
       setTransactions([]);
       setAccounts([]);
+      setDataLoading(false); // Si no hay user, no esperamos data
       return;
     }
+
+    // Iniciamos carga de datos
+    setDataLoading(true);
 
     const unsubTrans = subscribeToTransactions(user.uid, setTransactions);
 
     const unsubAcc = subscribeToAccounts(user.uid, (data) => {
       setAccounts(data);
-
-      if (ensuredDefaultsRef.current !== user.uid) {
-        ensuredDefaultsRef.current = user.uid;
-        ensureDefaultAccounts(user.uid).catch((e) =>
-          console.warn("ensureDefaultAccounts backup falló:", e)
-        );
-      }
+      setDataLoading(false); // ✅ Datos recibidos
     });
 
     return () => {
@@ -287,32 +301,100 @@ export default function App() {
     }
   };
 
-  // ✅ loader inicial
-  if (loading) {
+  const handleResetData = async () => {
+    if (!user) return;
+    try {
+      await resetUserData(user.uid);
+      setShowResetConfirm(false);
+      setShowUserMenu(false);
+      alert(
+        "Se han eliminado todos los datos y reseteado los saldos correctamente.",
+      );
+    } catch (e: any) {
+      alert("Error al resetear datos: " + (e?.message || String(e)));
+    }
+  };
+
+  const handleVoiceTransactions = async (
+    geminiTransactions: GeminiTransaction[],
+  ) => {
+    if (!user) return;
+
+    for (const t of geminiTransactions) {
+      const transaction: Omit<Transaction, "id"> = {
+        amount: t.amount,
+        category: t.category,
+        date: new Date().toISOString(),
+        type: t.type,
+        accountId: t.accountId,
+        notes: t.notes,
+      };
+
+      try {
+        await addTransaction(user.uid, transaction);
+      } catch (error) {
+        console.error("Error adding voice transaction:", error);
+      }
+    }
+
+    // Trigger animation for the last one or just refresh
+    if (geminiTransactions.length > 0) {
+      triggerSaveAnimation(geminiTransactions[0].type);
+    }
+  };
+
+  // 1. Loading Inicial
+  if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        Cargando...
+        Cargando aplicación...
       </div>
     );
   }
 
-  // ✅ si venimos de redirect, NO mostramos Login (evita “parece que no entró” en iOS)
+  // 2. Redirect Pending (Login Google)
   if (!user && authRedirectPending) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="bg-white border rounded-2xl px-6 py-4 shadow-sm">
-          <p className="font-semibold text-gray-800">Completando inicio con Google…</p>
+          <p className="font-semibold text-gray-800">
+            Completando inicio con Google…
+          </p>
           <p className="text-sm text-gray-500 mt-1">Un momento.</p>
         </div>
       </div>
     );
   }
 
+  // 3. Login
   if (!user) return <Login />;
 
+  // 4. ✅ ONBOARDING: Si cargó la data y NO tiene cuentas
+  if (!dataLoading && accounts.length === 0) {
+    return (
+      <Onboarding
+        user={user}
+        onFinish={() => {
+          // Al finalizar, el componente Onboarding guardará las cuentas en Firebase.
+          // El suscriptor (unsubAcc) detectará las nuevas cuentas, actualizará el estado 'accounts'
+          // y React renderizará automáticamente el Dashboard.
+        }}
+      />
+    );
+  }
+
+  // 5. App Principal
   return (
     <div className="min-h-screen bg-gray-50 pb-24 relative">
       <LiquidLoaderOverlay show={showSaveAnimation} variant={saveAnimVariant} />
+
+      {/* BOTÓN DE VOZ */}
+      {user && (
+        <VoiceButton
+          accounts={accounts}
+          onTransactionsProcessed={handleVoiceTransactions}
+        />
+      )}
 
       {/* HEADER */}
       <div className="bg-white px-4 sm:px-6 py-4 shadow-sm flex justify-between items-center sticky top-0 z-20">
@@ -350,9 +432,19 @@ export default function App() {
               <button
                 onClick={() => {
                   setShowUserMenu(false);
+                  setShowResetConfirm(true);
+                }}
+                className="w-full text-left px-4 py-3 hover:bg-red-50 text-red-600 flex items-center gap-2"
+              >
+                <Trash2 size={16} /> Resetear datos
+              </button>
+
+              <button
+                onClick={() => {
+                  setShowUserMenu(false);
                   setShowLogoutConfirm(true);
                 }}
-                className="w-full text-left px-4 py-3 text-red-600 hover:bg-red-50 flex items-center gap-2"
+                className="w-full text-left px-4 py-3 text-gray-600 hover:bg-gray-50 flex items-center gap-2 border-t"
               >
                 <LogOut size={16} /> Salir
               </button>
@@ -395,7 +487,10 @@ export default function App() {
               >
                 Cancelar
               </button>
-              <button onClick={handleSaveDisplayName} className="flex-1 py-2 bg-blue-600 text-white rounded-xl">
+              <button
+                onClick={handleSaveDisplayName}
+                className="flex-1 py-2 bg-blue-600 text-white rounded-xl"
+              >
                 Guardar
               </button>
             </div>
@@ -403,19 +498,25 @@ export default function App() {
         </div>
       )}
 
-      {/* Confirm logout */}
+      {/* Modal: Confirm logout */}
       {showLogoutConfirm && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold">¿Cerrar sesión?</h3>
-              <button onClick={() => setShowLogoutConfirm(false)} aria-label="Cerrar">
+              <button
+                onClick={() => setShowLogoutConfirm(false)}
+                aria-label="Cerrar"
+              >
                 <X className="text-gray-400" />
               </button>
             </div>
 
             <div className="flex gap-3">
-              <button onClick={() => setShowLogoutConfirm(false)} className="flex-1 py-2 border rounded-xl">
+              <button
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 py-2 border rounded-xl"
+              >
                 Cancelar
               </button>
               <button
@@ -434,9 +535,53 @@ export default function App() {
         </div>
       )}
 
-      {/* CONTENIDO */}
+      {/* Modal: Confirm Reset Data */}
+      {showResetConfirm && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl border-2 border-red-100">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-red-600 flex items-center gap-2">
+                <AlertCircle size={24} /> Zona de Peligro
+              </h3>
+              <button
+                onClick={() => setShowResetConfirm(false)}
+                aria-label="Cerrar"
+              >
+                <X className="text-gray-400" />
+              </button>
+            </div>
+
+            <p className="text-gray-600 mb-6 text-sm">
+              Esta acción <b>eliminará todos tus movimientos</b> y pondrá el
+              saldo de todas tus cuentas en <b>$0</b>.
+              <br />
+              <br />
+              <b>No se puede deshacer.</b> ¿Estás seguro?
+            </p>
+
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowResetConfirm(false)}
+                className="flex-1 py-3 border rounded-xl font-medium"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleResetData}
+                className="flex-1 py-3 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold shadow-lg shadow-red-200"
+              >
+                Sí, Resetear
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONTENIDO PRINCIPAL */}
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        {view === "dashboard" && <Dashboard transactions={transactions} accounts={accounts} />}
+        {view === "dashboard" && (
+          <Dashboard transactions={transactions} accounts={accounts} />
+        )}
 
         {view === "add" && (
           <div className="py-4">
@@ -493,6 +638,7 @@ export default function App() {
           setEditingTransaction(null);
           setShowUserMenu(false);
           setShowLogoutConfirm(false);
+          setShowResetConfirm(false);
           setShowEditName(false);
         }}
       />

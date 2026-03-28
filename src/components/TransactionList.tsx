@@ -24,7 +24,9 @@ const monthLabel = (m: number) =>
 
 export const TransactionList: React.FC<TransactionListProps> = ({ transactions, accounts, onDelete, onEdit }) => {
   const [filterMonth, setFilterMonth] = useState<string>(""); // "0".."11"
-  const [filterYear, setFilterYear] = useState<string>(""); // "2025"...
+  const [filterYear, setFilterYear] = useState<string>("");
+  const [filterCategory, setFilterCategory] = useState<string>("");
+  const [filterAccountId, setFilterAccountId] = useState<string>("");
 
   const accountNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -32,21 +34,42 @@ export const TransactionList: React.FC<TransactionListProps> = ({ transactions, 
     return m;
   }, [accounts]);
 
-  // opciones disponibles según datos
+  // Obtener años disponibles
   const years = useMemo(() => {
     const set = new Set<number>();
     transactions.forEach((t) => set.add(safeDate(t.date).getFullYear()));
     return Array.from(set).sort((a, b) => b - a);
   }, [transactions]);
 
+  // Obtener categorías disponibles (sin duplicados)
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    transactions.forEach((t) => {
+      if (t.category) set.add(t.category);
+    });
+    return Array.from(set).sort();
+  }, [transactions]);
+
   const filtered = useMemo(() => {
     return transactions.filter((t) => {
       const d = safeDate(t.date);
+      // Filtro Fecha
       if (filterYear && d.getFullYear() !== Number(filterYear)) return false;
       if (filterMonth && d.getMonth() !== Number(filterMonth)) return false;
+      
+      // Filtro Categoría
+      if (filterCategory && t.category !== filterCategory) return false;
+
+      // Filtro Cuenta (debe coincidir con origen O destino)
+      if (filterAccountId) {
+        const isOrigin = t.accountId === filterAccountId;
+        const isDest = t.toAccountId === filterAccountId;
+        if (!isOrigin && !isDest) return false;
+      }
+
       return true;
     });
-  }, [transactions, filterMonth, filterYear]);
+  }, [transactions, filterMonth, filterYear, filterCategory, filterAccountId]);
 
   if (transactions.length === 0) {
     return (
@@ -58,18 +81,18 @@ export const TransactionList: React.FC<TransactionListProps> = ({ transactions, 
 
   return (
     <div className="space-y-4 pb-32">
-      {/* Filtros */}
-      <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2 text-gray-700 font-semibold">
+      {/* Barra de Filtros */}
+      <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+        <div className="flex items-center gap-2 text-gray-700 font-semibold mb-3">
           <Filter size={16} /> Filtros
         </div>
 
-        <div className="flex gap-2 flex-wrap">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {/* Mes */}
           <select
             value={filterMonth}
             onChange={(e) => setFilterMonth(e.target.value)}
-            className="px-3 py-2 rounded-xl border bg-gray-50 text-sm"
-            title="Filtrar por mes"
+            className="px-3 py-2 rounded-xl border bg-gray-50 text-xs sm:text-sm outline-none focus:border-blue-500"
           >
             <option value="">Mes (todos)</option>
             {Array.from({ length: 12 }).map((_, m) => (
@@ -79,11 +102,11 @@ export const TransactionList: React.FC<TransactionListProps> = ({ transactions, 
             ))}
           </select>
 
+          {/* Año */}
           <select
             value={filterYear}
             onChange={(e) => setFilterYear(e.target.value)}
-            className="px-3 py-2 rounded-xl border bg-gray-50 text-sm"
-            title="Filtrar por año"
+            className="px-3 py-2 rounded-xl border bg-gray-50 text-xs sm:text-sm outline-none focus:border-blue-500"
           >
             <option value="">Año (todos)</option>
             {years.map((y) => (
@@ -93,23 +116,56 @@ export const TransactionList: React.FC<TransactionListProps> = ({ transactions, 
             ))}
           </select>
 
-          {(filterMonth || filterYear) && (
+          {/* Categoría */}
+          <select
+            value={filterCategory}
+            onChange={(e) => setFilterCategory(e.target.value)}
+            className="px-3 py-2 rounded-xl border bg-gray-50 text-xs sm:text-sm outline-none focus:border-blue-500"
+          >
+            <option value="">Categoría (todas)</option>
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          {/* Cuenta */}
+          <select
+            value={filterAccountId}
+            onChange={(e) => setFilterAccountId(e.target.value)}
+            className="px-3 py-2 rounded-xl border bg-gray-50 text-xs sm:text-sm outline-none focus:border-blue-500"
+          >
+            <option value="">Cuenta (todas)</option>
+            {accounts.map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {(filterMonth || filterYear || filterCategory || filterAccountId) && (
+          <div className="mt-3 text-right">
             <button
               onClick={() => {
                 setFilterMonth("");
                 setFilterYear("");
+                setFilterCategory("");
+                setFilterAccountId("");
               }}
-              className="px-3 py-2 rounded-xl border text-sm hover:bg-gray-50"
+              className="text-xs text-blue-600 hover:text-blue-800 font-medium"
             >
-              Limpiar
+              Limpiar filtros
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
+      {/* Lista de Resultados */}
       {filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center h-40 text-gray-400">
-          <p>No hay movimientos para ese filtro.</p>
+          <p>No hay movimientos para esos filtros.</p>
         </div>
       ) : (
         filtered.map((t) => {
@@ -140,7 +196,6 @@ export const TransactionList: React.FC<TransactionListProps> = ({ transactions, 
                   <p className="text-xs text-gray-400 mt-0.5">
                     {d.toLocaleDateString("es-AR", { day: "numeric", month: "short", year: "numeric" })}
 
-                    {/* ✅ detalle cuenta */}
                     <span className="ml-2 text-gray-500">
                       • <span className="font-semibold">{accName}</span>
                       {t.type === "transfer" && t.toAccountId

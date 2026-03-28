@@ -15,6 +15,7 @@ import {
   getDocs,
   runTransaction,
 } from "firebase/firestore";
+import { updateProfile, User } from "firebase/auth";
 import { Transaction, Account } from "../types";
 
 // -------------------------
@@ -43,7 +44,11 @@ export const addTransaction = async (userId: string, transaction: Omit<Transacti
   if (amount <= 0) throw new Error("El monto debe ser mayor a 0.");
 
   const cleanTransaction: any = { ...transaction, amount };
-  if (cleanTransaction.toAccountId === undefined) delete cleanTransaction.toAccountId;
+  Object.keys(cleanTransaction).forEach((key) => {
+    if (cleanTransaction[key] === undefined) {
+      delete cleanTransaction[key];
+    }
+  });
 
   const originRef = doc(db, "users", userId, "accounts", transaction.accountId);
 
@@ -54,7 +59,6 @@ export const addTransaction = async (userId: string, transaction: Omit<Transacti
     const originData = originSnap.data() as any;
     const originBalance = sanitizeAmount(originData.balance);
 
-    // ✅ Transfer: validar saldo suficiente (no permitir negativo)
     if (transaction.type === "transfer") {
       if (!transaction.toAccountId) throw new Error("Falta cuenta destino.");
       if (transaction.toAccountId === transaction.accountId) throw new Error("La cuenta destino debe ser distinta.");
@@ -67,17 +71,14 @@ export const addTransaction = async (userId: string, transaction: Omit<Transacti
       const destSnap = await tx.get(destRef);
       if (!destSnap.exists()) throw new Error("La cuenta destino no existe.");
 
-      // crear transacción
       const transRef = doc(collection(db, "users", userId, "transactions"));
       tx.set(transRef, cleanTransaction);
 
-      // mover saldos
       tx.update(originRef, { balance: increment(-amount) });
       tx.update(destRef, { balance: increment(amount) });
       return;
     }
 
-    // income/expense: comportamiento actual
     const transRef = doc(collection(db, "users", userId, "transactions"));
     tx.set(transRef, cleanTransaction);
 
@@ -127,11 +128,6 @@ export const subscribeToAccounts = (userId: string, callback: (accounts: Account
   });
 };
 
-/**
- * ✅ Crear cuenta:
- * - Nunca permite balance negativo
- * - Si balance inicial > 0: lo registra como un INGRESO ("Saldo inicial") y el balance se obtiene de esa transacción
- */
 export const saveAccount = async (userId: string, account: Omit<Account, "id">) => {
   const initial = Math.max(0, sanitizeAmount(account.balance));
 
@@ -157,11 +153,6 @@ export const saveAccount = async (userId: string, account: Omit<Account, "id">) 
   await batch.commit();
 };
 
-/**
- * ✅ Editar cuenta:
- * - name/type se actualizan normal
- * - balance se interpreta como objetivo >= 0 y genera "Ajuste de saldo"
- */
 export const updateAccount = async (userId: string, accountId: string, data: Partial<Account>) => {
   const accRef = doc(db, "users", userId, "accounts", accountId);
   const currentSnap = await getDoc(accRef);
@@ -172,6 +163,8 @@ export const updateAccount = async (userId: string, accountId: string, data: Par
 
   const updates: any = { ...data };
   delete updates.id;
+  
+  Object.keys(updates).forEach(key => updates[key] === undefined && delete updates[key]);
 
   const batch = writeBatch(db);
 
@@ -211,36 +204,6 @@ export const updateAccount = async (userId: string, accountId: string, data: Par
   await batch.commit();
 };
 
-/**
- * ✅ Cuentas por defecto (sin duplicar)
- */
-export const ensureDefaultAccounts = async (userId: string) => {
-  const defaults: Array<{ id: string; name: string; type: Account["type"]; balance: number }> = [
-    { id: "bank", name: "BANCO", type: "bank", balance: 0 },
-    { id: "cash", name: "EFECTIVO", type: "cash", balance: 0 },
-    { id: "credit", name: "TARJETA DE CREDITO", type: "credit", balance: 0 },
-  ];
-
-  const batch = writeBatch(db);
-  let needsCommit = false;
-
-  for (const acc of defaults) {
-    const ref = doc(db, "users", userId, "accounts", acc.id);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      batch.set(ref, acc);
-      needsCommit = true;
-    }
-  }
-
-  if (needsCommit) await batch.commit();
-};
-
-/**
- * ✅ Borrar cuenta:
- * - No permite borrar si balance != 0
- * - No permite borrar si existen transacciones asociadas
- */
 export const deleteAccount = async (userId: string, accountId: string) => {
   const accRef = doc(db, "users", userId, "accounts", accountId);
   const snap = await getDoc(accRef);
@@ -263,4 +226,81 @@ export const deleteAccount = async (userId: string, accountId: string) => {
   }
 
   await deleteDoc(accRef);
+};
+
+// -------------------------
+// ONBOARDING & RESET
+// -------------------------
+
+/**
+ * ✅ ONBOARDING: Guardado Masivo Inicial
+ * - Actualiza el nombre del usuario en Firebase Auth.
+ * - Crea todas las cuentas personalizadas en Batch.
+ * - Crea los movimientos de saldo inicial para esas cuentas.
+ */
+export const saveOnboardingData = async (
+  user: User,
+  newName: string,
+  initialAccounts: Array<{ name: string; type: Account["type"]; balance: number }>
+) => {
+  const batch = writeBatch(db);
+
+  // 1. Actualizar DisplayName si cambió
+  if (newName && newName !== user.displayName) {
+    await updateProfile(user, { displayName: newName });
+  }
+
+  // 2. Crear cuentas y sus saldos iniciales
+  for (const acc of initialAccounts) {
+    const accRef = doc(collection(db, "users", user.uid, "accounts"));
+    const initialBalance = Math.max(0, Number(acc.balance));
+
+    // Crear la cuenta
+    batch.set(accRef, {
+      name: acc.name,
+      type: acc.type,
+      balance: initialBalance,
+    });
+
+    // Si tiene saldo > 0, creamos el movimiento histórico
+    if (initialBalance > 0) {
+      const transRef = doc(collection(db, "users", user.uid, "transactions"));
+      batch.set(transRef, {
+        amount: initialBalance,
+        category: "Saldo inicial",
+        date: nowIso(),
+        type: "income",
+        accountId: accRef.id,
+        notes: "Configuración inicial",
+      });
+    }
+  }
+
+  await batch.commit();
+};
+
+/**
+ * ✅ RESET TOTAL DE LA CUENTA
+ * - Borra todas las transacciones.
+ * - Pone en 0 el saldo de todas las cuentas.
+ * - Mantiene las cuentas creadas (solo resetea valores).
+ */
+export const resetUserData = async (userId: string) => {
+  const batch = writeBatch(db);
+
+  // 1. Obtener y borrar todas las transacciones
+  const txCol = collection(db, "users", userId, "transactions");
+  const txSnapshot = await getDocs(txCol);
+  txSnapshot.forEach((doc) => {
+    batch.delete(doc.ref);
+  });
+
+  // 2. Obtener todas las cuentas y resetear saldo a 0
+  const accCol = collection(db, "users", userId, "accounts");
+  const accSnapshot = await getDocs(accCol);
+  accSnapshot.forEach((doc) => {
+    batch.update(doc.ref, { balance: 0 });
+  });
+
+  await batch.commit();
 };

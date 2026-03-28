@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Transaction, Account } from "../types";
 import { Save, X, ArrowUpCircle, ArrowDownCircle, ArrowRightCircle } from "lucide-react";
 
-// ---------- Helpers de fecha (ANTI “día anterior” por UTC) ----------
+// ---------- Helpers de fecha ----------
 function localYYYYMMDD(d = new Date()) {
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, "0");
@@ -10,28 +10,24 @@ function localYYYYMMDD(d = new Date()) {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-/**
- * Convierte "YYYY-MM-DD" a un ISO estable sin corrimiento por zona horaria.
- * Truco: usar mediodía local (12:00) para evitar que UTC lo pase a día anterior.
- */
 function toStableIsoFromLocalDate(dateStr: string) {
   const [y, m, d] = dateStr.split("-").map((x) => parseInt(x, 10));
   const localNoon = new Date(y, (m || 1) - 1, d || 1, 12, 0, 0, 0);
   return localNoon.toISOString();
 }
 
-// ---------- Categorías ----------
+// ---------- Categorías con Emojis ----------
 const INCOME_CATEGORIES = [
-  "Otros Ingresos", // default (OTROS)
-  "Ventas",
-  "Sueldo",
-  "Trabajos Extra",
-  "Inversiones",
-  "Regalos",
+  "💰 Otros Ingresos",
+  "💼 Sueldo",
+  "📈 Ventas",
+  "🛠️ Trabajos Extra",
+  "💹 Inversiones",
+  "🎁 Regalos",
 ];
 
 const EXPENSE_CATEGORIES = [
-  "💸 Otros Gastos", // default (OTROS)
+  "💸 Otros Gastos",
   "🏠 Vivienda",
   "🛒 Supermercado",
   "🍽️ Comida fuera",
@@ -59,19 +55,17 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
   accounts,
   initialData,
 }) => {
-  const [amount, setAmount] = useState(""); // string limpio (solo números)
+  const [amount, setAmount] = useState("");
   const [type, setType] = useState<"expense" | "income" | "transfer">(initialData?.type || "expense");
 
-  // ✅ default OTROS por tipo
   const defaultCategory = useMemo(() => {
-    if (type === "income") return "Otros Ingresos";
+    if (type === "income") return "💰 Otros Ingresos";
     if (type === "expense") return "💸 Otros Gastos";
     return "Transferencia";
   }, [type]);
 
   const [category, setCategory] = useState<string>(initialData?.category || defaultCategory);
 
-  // ✅ fecha local (sin UTC)
   const [date, setDate] = useState<string>(() => {
     if (initialData?.date) {
       const d = new Date(initialData.date);
@@ -91,13 +85,17 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
 
   const [notes, setNotes] = useState(initialData?.notes || "");
 
-  // ✅ si cambia el tipo, reseteo categoría a OTROS del tipo
+  // Si cambia el tipo, reseteo categoría
   useEffect(() => {
-    setCategory(type === "transfer" ? "Transferencia" : defaultCategory);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [type]);
+    // Si estamos editando y el tipo es el mismo del original, mantenemos la categoría original
+    if (initialData && type === initialData.type) {
+        setCategory(initialData.category);
+    } else {
+        setCategory(type === "transfer" ? "Transferencia" : defaultCategory);
+    }
+  }, [type, defaultCategory, initialData]);
 
-  // ✅ si cambia accountId en transfer, asegurar destino distinto
+  // Validar cuenta destino en transferencias
   useEffect(() => {
     if (type !== "transfer") return;
     if (!toAccountId || toAccountId === accountId) {
@@ -106,11 +104,18 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
     }
   }, [accountId, type, accounts, toAccountId]);
 
-  // --- LÓGICA DE PUNTOS DE MILES ---
   const handleAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawValue = e.target.value.replace(/\D/g, "");
     setAmount(rawValue);
   };
+
+  // Cargar monto inicial si existe
+  useEffect(() => {
+    if (initialData && !amount) {
+        setAmount(String(initialData.amount));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialData]);
 
   const displayAmount = amount ? new Intl.NumberFormat("es-AR").format(parseFloat(amount)) : "";
 
@@ -141,7 +146,7 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
     onSubmit({
       amount: amountNumber,
       category: type === "transfer" ? "Transferencia" : category,
-      date: toStableIsoFromLocalDate(date), // ✅ SIN corrimiento
+      date: toStableIsoFromLocalDate(date),
       type,
       accountId,
       toAccountId: type === "transfer" ? toAccountId : undefined,
@@ -237,9 +242,6 @@ export const TransactionForm: React.FC<TransactionFormProps> = ({
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-gray-400 mt-1">
-              Por defecto queda en <b>OTROS</b>, si querés cambiá la categoría desde la lista.
-            </p>
           </div>
         )}
 

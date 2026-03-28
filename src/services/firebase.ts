@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence } from "firebase/auth";
+import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
 // Configuración de tu proyecto "finanzas-juanjesus"
@@ -13,13 +13,12 @@ const firebaseConfig = {
   measurementId: "G-BC96GGVGEM",
 };
 
+// 1. Inicializar App
 const app = initializeApp(firebaseConfig);
 
-// ✅ Auth con persistencia robusta (mejor en iOS)
-// - indexedDBLocalPersistence (preferida)
-// - browserLocalPersistence (fallback)
-export const auth = initializeAuth(app, {
-  persistence: [indexedDBLocalPersistence, browserLocalPersistence],
-});
+// 2. Obtener Auth (Usamos getAuth estándar para evitar auth/argument-error)
+// getAuth maneja automáticamente la persistencia (IndexedDB o localStorage)
+export const auth = getAuth(app);
 
+// 3. Inicializar Firestore
 export const db = getFirestore(app);
